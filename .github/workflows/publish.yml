@@ -30,6 +30,11 @@ on:
       # Overlay LatAm (7º dataFile, 2026-10-21). En `gh release create` va como
       # glob: con nullglob desaparece mientras el archivo no exista en el repo.
       - readings-latam.json
+      # Santoral por id (8º dataFile). Se publica con el build 2.2
+      # (SWIFT/SANTORAL_POR_ID_ETAPA8_PLAN.md). En `gh release create` va como
+      # `santoral.jso[n]`: un glob que nullglob quita mientras el archivo no
+      # exista en el repo (no `santoral*.json`, que repetiría los otros dos).
+      - santoral.json
       - "*.jpg"
       - "*.jpeg"
       - "*.png"
@@ -75,6 +80,7 @@ jobs:
             santoral_rico.json \
             hours-patch.json readings-patch.json \
             readings-latam*.json \
+            santoral.jso[n] \
             *.jpg *.jpeg *.png *.webp \
             *.mp3 *.m4a *.wav *.aac *.mp4 *.mov *.m4v \
             --title "Contenido v${{ steps.meta.outputs.version }} (build ${{ github.run_number }})" \
