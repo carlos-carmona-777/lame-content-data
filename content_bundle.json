@@ -4053,6 +4053,18 @@
             "ios": "https://apps.apple.com/us/app/biblia-%C3%A1urea/id6816669947",
             "android": "https://play.google.com/store/apps/details?id=com.carloscarmona.aurea"
           }
+        },
+        {
+          "id": "santocast",
+          "name": "SantoCast",
+          "label": "AUDIOLIBROS",
+          "text": "Escucha a los santos contar su vida con sus propias palabras, en audiolibro y radioteatro.",
+          "icon": "OTRAS_APPS_SANTOCAST.png",
+          "color": "#2B2418",
+          "button": {
+            "label": "Descargar",
+            "ios": "https://apps.apple.com/mx/app/santocast/id6840424066"
+          }
         }
       ]
     },

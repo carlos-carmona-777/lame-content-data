@@ -1,12 +1,12 @@
 {
-  "contentVersion": 30,
+  "contentVersion": 31,
   "minSchema": 1,
-  "generatedAt": "2026-11-28",
+  "generatedAt": "2026-12-03",
   "baseUrl": "https://github.com/carlos-carmona-777/lame-content-data/releases/latest/download/",
   "bundle": {
     "file": "content_bundle.json",
-    "bytes": 548721,
-    "sha256": "0dfc480aa1c3492993efd8fdca2962537dd8d2b4e703958f7199e87b8cad7302"
+    "bytes": 549166,
+    "sha256": "70d10c46f2566ac023e940ca497ab6e399493008885e909054184e31783ec9fb"
   },
   "images": [
     {
@@ -248,6 +248,11 @@
       "file": "OTRAS_APPS_AUREA.png",
       "bytes": 98433,
       "sha256": "aef5032b35b10a743aa14aadf94a4ef3183c21f6779aa50b3d25b722697c7451"
+    },
+    {
+      "file": "OTRAS_APPS_SANTOCAST.png",
+      "bytes": 129973,
+      "sha256": "c554280d7d2e8ddcb5d9629da75bec88ad7776ae70d6a8032ef6c2de6d6b431b"
     },
     {
       "file": "Ofertorio_Preparacion.jpg",
