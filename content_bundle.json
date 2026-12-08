@@ -5639,7 +5639,8 @@
     "weeklyQuiz": "on",
     "santoAFondo": "on",
     "afondoClip": "on",
-    "weeklyQuizShare": "on"
+    "weeklyQuizShare": "on",
+    "santoralById": "on"
   },
   "shareImages": [
     "SHARE_1.jpg",

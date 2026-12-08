@@ -1,12 +1,12 @@
 {
-  "contentVersion": 31,
+  "contentVersion": 32,
   "minSchema": 1,
-  "generatedAt": "2026-12-03",
+  "generatedAt": "2026-12-08",
   "baseUrl": "https://github.com/carlos-carmona-777/lame-content-data/releases/latest/download/",
   "bundle": {
     "file": "content_bundle.json",
-    "bytes": 549166,
-    "sha256": "70d10c46f2566ac023e940ca497ab6e399493008885e909054184e31783ec9fb"
+    "bytes": 549192,
+    "sha256": "9f98eaaaae56c584895537e909620ebcb8a33897c13d7549cffdfbaaa2e16cab"
   },
   "images": [
     {
@@ -1293,8 +1293,8 @@
     },
     {
       "file": "santoral.json",
-      "bytes": 4232629,
-      "sha256": "ee4d11d069f029efbcd735a8881d347b4c5bcbc11a114d221f92fdf7d455c240"
+      "bytes": 4233688,
+      "sha256": "fe5a17f6d5675237b6c8afe2a0a22961f93f82e252419bd01e66a8892dd2cd26"
     },
     {
       "file": "santoral_rico.json",
