@@ -1,8 +1,8 @@
 {
-  "contentVersion": 32,
+  "contentVersion": 33,
   "minSchema": 1,
-  "generatedAt": "2026-12-08",
-  "baseUrl": "https://github.com/carlos-carmona-777/lame-content-data/releases/latest/download/",
+  "generatedAt": "2026-12-09",
+  "baseUrl": "https://media.lamisaexplicada.com/contenido/lme/v/33/",
   "bundle": {
     "file": "content_bundle.json",
     "bytes": 549192,

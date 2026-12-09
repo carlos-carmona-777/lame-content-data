@@ -1,53 +1,23 @@
 name: Publicar Release del contenido editorial
 
-# Publica un Release nuevo (que "latest" tomará) cada vez que cambia el
-# contenido editorial. NO genera el bundle: eso se hace local con
-# publish-content.mjs (repo SWIFT, carpeta migracion/), que no va en CI
-# (necesita el content_bundle.json y las imágenes fuente del proyecto de la
-# app, que no viven en este repo). El flujo es:
-#   local: node migracion/publish-content.mjs
-#          -> copia content-manifest.json + content_bundle.json + imágenes
-#             nuevas/cambiadas a este repo -> git push
-#   aquí:  este Action arma el Release con esos archivos como assets.
-#
-# También se puede disparar a mano desde la pestaña Actions (workflow_dispatch).
+# Canal por R2 desde la v33 (2026-12-09), ver SWIFT/CONTENIDO_OTA_R2_DISENO.md.
+# Los archivos (bundle, imágenes, dataFiles, media) viven en
+# https://media.lamisaexplicada.com/contenido/lme/ y los sube
+# migracion/subir-contenido-r2.py ANTES del push. Este Release lleva SOLO los
+# manifests: los builds de tienda leen `releases/latest/download/content-manifest.json`
+# y su `baseUrl` los manda a R2.
+# Excepción: un idioma que todavía no se republica por R2 conserva su
+# `baseUrl` de GitHub, así que su bundle (content_bundle.<lang>.json) sí viaja
+# en el Release.
+# Respaldo (Release completo, a mano): publish-completo.yml.
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      # Globs: cubren el es (content-manifest.json) y los manifests/bundles
-      # por idioma (content-manifest.en.json, content_bundle.en.json, ...)
       - "content-manifest*.json"
-      - "content_bundle*.json"
-      - homilies.json
-      - santoral_sanctus.json
-      - liturgiaplus_biografias.json
-      - santoral_rico.json
-      - hours-patch.json
-      - readings-patch.json
-      # Overlay LatAm (7º dataFile, 2026-10-21). En `gh release create` va como
-      # glob: con nullglob desaparece mientras el archivo no exista en el repo.
-      - readings-latam.json
-      # Santoral por id (8º dataFile). Se publica con el build 2.2
-      # (SWIFT/SANTORAL_POR_ID_ETAPA8_PLAN.md). En `gh release create` va como
-      # `santoral.jso[n]`: un glob que nullglob quita mientras el archivo no
-      # exista en el repo (no `santoral*.json`, que repetiría los otros dos).
-      - santoral.json
-      - "*.jpg"
-      - "*.jpeg"
-      - "*.png"
-      - "*.webp"
-      # Canal de media (audio/video) -- mismas extensiones que MEDIA_EXT_RE
-      # en migracion/publish-content.mjs; mantener en sintonía.
-      - "*.mp3"
-      - "*.m4a"
-      - "*.wav"
-      - "*.aac"
-      - "*.mp4"
-      - "*.mov"
-      - "*.m4v"
+      - "content_bundle.*.json"
 
 permissions:
   contents: write
@@ -66,73 +36,27 @@ jobs:
         id: meta
         run: echo "version=$(jq -r .contentVersion content-manifest.json)" >> "$GITHUB_OUTPUT"
 
-      # Subida por tandas (2026-12-08). Antes era un solo `gh release create` con
-      # los ~265 archivos: el 8-dic la v32 chocó tres veces con el límite de
-      # GitHub («HTTP 403 secondary rate limit», ~80 creaciones por minuto) y
-      # cada reintento volvía a subir todo. Ahora:
-      #   1) el Release nace como BORRADOR (no es "latest": ningún teléfono lo ve);
-      #   2) los archivos suben en tandas chicas, con pausa entre tandas y
-      #      reintento con espera creciente; lo ya subido se salta, así que
-      #      «Re-run failed jobs» retoma donde se quedó (mismo run_number = mismo tag);
-      #   3) solo se publica cuando están TODOS.
-      # Diseño de fondo (sacar los archivos a R2): SWIFT/CONTENIDO_OTA_R2_DISENO.md
-      - name: Crear Release con el bundle + imágenes + manifest
+      - name: Crear Release con los manifests
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
-          echo "Publicando $TAG"
+          R2="https://media.lamisaexplicada.com/contenido/"
+          jq -e --arg r "$R2" '.baseUrl | startswith($r)' content-manifest.json >/dev/null \
+            || { echo "::error::content-manifest.json no apunta a R2: este workflow no sube archivos (ver publish-completo.yml)"; exit 1; }
+          FILES=(content-manifest.json)
           shopt -s nullglob
-          FILES=(content-manifest*.json content_bundle*.json \
-            homilies.json santoral_sanctus.json liturgiaplus_biografias.json \
-            santoral_rico.json \
-            hours-patch.json readings-patch.json \
-            readings-latam*.json \
-            santoral.jso[n] \
-            *.jpg *.jpeg *.png *.webp \
-            *.mp3 *.m4a *.wav *.aac *.mp4 *.mov *.m4v)
-          # Los archivos fijos de la lista no pasan por el glob: que existan.
-          for f in "${FILES[@]}"; do
-            [ -f "$f" ] || { echo "::error::falta $f en el repo"; exit 1; }
+          for m in content-manifest.*.json; do
+            FILES+=("$m")
+            if ! jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null; then
+              b="$(jq -r .bundle.file "$m")"
+              [ -f "$b" ] || { echo "::error::$m va por GitHub y falta $b"; exit 1; }
+              FILES+=("$b")
+            fi
           done
-          echo "Archivos a subir: ${#FILES[@]}"
-
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --target "$GITHUB_SHA" \
-              --title "Contenido v${VERSION} (build ${GITHUB_RUN_NUMBER})" \
-              --notes "Publicado automáticamente al actualizar el contenido editorial. 'latest' apunta aquí."
-          fi
-          RELEASE_ID="$(gh release view "$TAG" --json databaseId -q .databaseId)"
-          # Solo cuentan los que terminaron de subir (state=uploaded).
-          subidos() {
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-              -q '.[] | select(.state == "uploaded") | .name'
-          }
-
-          TANDA=20
-          for ((i = 0; i < ${#FILES[@]}; i += TANDA)); do
-            YA="$(subidos)"
-            LOTE=()
-            for f in "${FILES[@]:i:TANDA}"; do
-              grep -qxF -- "$f" <<<"$YA" || LOTE+=("$f")
-            done
-            if [ ${#LOTE[@]} -eq 0 ]; then continue; fi
-            OK=0
-            for espera in 0 90 300 900 1800; do
-              sleep "$espera"
-              if gh release upload "$TAG" "${LOTE[@]}" --clobber; then OK=1; break; fi
-              echo "::warning::falló la tanda $((i / TANDA + 1)) (espera previa ${espera}s); se reintenta"
-            done
-            if [ "$OK" -ne 1 ]; then echo "::error::no se pudo subir la tanda $((i / TANDA + 1))"; exit 1; fi
-            echo "Tanda $((i / TANDA + 1)) arriba (${#LOTE[@]} archivos)"
-            sleep 25
-          done
-
-          FALTAN="$(comm -23 <(printf '%s\n' "${FILES[@]}" | sort) <(subidos | sort))"
-          if [ -n "$FALTAN" ]; then
-            echo "::error::faltan archivos en el Release:"; echo "$FALTAN"; exit 1
-          fi
-          gh release edit "$TAG" --draft=false --latest
-          echo "Publicado $TAG con ${#FILES[@]} archivos"
+          echo "Publicando $TAG: ${FILES[*]}"
+          gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --latest \
+            --title "Contenido v${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Manifests del contenido editorial; los archivos se sirven desde R2. 'latest' apunta aquí."
