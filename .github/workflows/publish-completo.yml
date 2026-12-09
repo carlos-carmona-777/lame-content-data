@@ -61,6 +61,37 @@ jobs:
           done
           echo "Archivos a subir: ${#FILES[@]}"
 
+          # Este workflow es el respaldo cuando R2 NO sirve: el manifest
+          # principal tiene que apuntar al Release de este repo (publicado con
+          # `publish-content.mjs --volver-a-github`). Con un manifest que
+          # siga apuntando a R2 se publicaría un 'latest' cuyos archivos los
+          # builds irían a buscar a R2.
+          jq -e --arg g "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/" '.baseUrl == $g' content-manifest.json >/dev/null \
+            || { echo "::error::content-manifest.json apunta a $(jq -r .baseUrl content-manifest.json): este workflow solo publica un manifest con baseUrl de GitHub (publish-content.mjs --volver-a-github)"; exit 1; }
+
+          # Lo que GitHub va a alojar tiene que ser LO QUE DICE su manifest
+          # (tamaño y sha256): un archivo cambiado sin regenerar el manifest se
+          # publicaría, y las apps lo rechazan por sha y no avanzan nunca.
+          MALOS=0
+          for m in content-manifest.json content-manifest.*.json; do
+            # Solo dos sitios válidos: el canal de R2 de este repo (no se
+            # comprueba aquí: esos archivos no van en el Release) o el
+            # Release de este repo.
+            jq -e '.baseUrl | startswith("https://media.lamisaexplicada.com/contenido/lme/v/")' "$m" >/dev/null && continue
+            jq -e --arg g "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/" '.baseUrl == $g' "$m" >/dev/null \
+              || { echo "::error::$m: baseUrl $(jq -r .baseUrl "$m") no es de este repo ni de su canal de R2"; exit 1; }
+            while IFS=$'\t' read -r file sha bytes; do
+              if [ ! -f "$file" ]; then
+                echo "::error::${m}: falta ${file}"; MALOS=$((MALOS + 1)); continue
+              fi
+              if [ "$(wc -c < "$file" | tr -d ' ')" != "$bytes" ] || [ "$(sha256sum "$file" | cut -d' ' -f1)" != "$sha" ]; then
+                echo "::error::${m}: ${file} no cuadra con el tamaño o el sha256 del manifest (volver a correr publish-content.mjs)"
+                MALOS=$((MALOS + 1))
+              fi
+            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m")
+          done
+          [ "$MALOS" -eq 0 ] || exit 1
+
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --target "$GITHUB_SHA" \
               --title "Contenido v${VERSION} (build ${GITHUB_RUN_NUMBER})" \
@@ -95,6 +126,16 @@ jobs:
           FALTAN="$(comm -23 <(printf '%s\n' "${FILES[@]}" | sort) <(subidos | sort))"
           if [ -n "$FALTAN" ]; then
             echo "::error::faltan archivos en el Release:"; echo "$FALTAN"; exit 1
+          fi
+          # Solo la publicación MÁS RECIENTE puede quedar como 'latest': un
+          # «Re-run» de un run viejo (con su commit viejo) regresaría 'latest'
+          # a una versión anterior. Se compara contra la punta de main, pero
+          # solo los manifests y bundles: un push posterior que no los toca
+          # (README, un workflow) no debe tumbar esta publicación.
+          git fetch --quiet --depth=1 origin main
+          if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- 'content-manifest*.json' 'content_bundle*.json'; then
+            echo "::error::main ya tiene otros manifests que los de este run ($GITHUB_SHA): no se publica como latest (lanzar el workflow de nuevo sobre main)"
+            exit 1
           fi
           gh release edit "$TAG" --draft=false --latest
           echo "Publicado $TAG con ${#FILES[@]} archivos"

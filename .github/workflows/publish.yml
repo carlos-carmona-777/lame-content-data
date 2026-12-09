@@ -43,11 +43,21 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
-          R2="https://media.lamisaexplicada.com/contenido/"
+          # Este repo publica SOLO en su canal: un manifest que apunte a otro
+          # (p. ej. el de pruebas) no pasa.
+          R2="https://media.lamisaexplicada.com/contenido/lme/"
           jq -e --arg r "$R2" '.baseUrl | startswith($r)' content-manifest.json >/dev/null \
             || { echo "::error::content-manifest.json no apunta a R2: este workflow no sube archivos (ver publish-completo.yml)"; exit 1; }
           FILES=(content-manifest.json)
           shopt -s nullglob
+          # Cada manifest va por UNO de dos sitios exactos: el canal de R2 de
+          # este repo, o el Release de este repo. Cualquier otro (otro canal,
+          # p. ej. el de pruebas; otro repo; otra URL) no se publica.
+          GH="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/"
+          for m in content-manifest.json content-manifest.*.json; do
+            jq -e --arg r "$R2" --arg g "$GH" '(.baseUrl | startswith($r + "v/")) or .baseUrl == $g' "$m" >/dev/null \
+              || { echo "::error::$m: baseUrl $(jq -r .baseUrl "$m") no es ni ${R2}v/… ni ${GH}"; exit 1; }
+          done
           for m in content-manifest.*.json; do
             FILES+=("$m")
             if ! jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null; then
@@ -56,7 +66,89 @@ jobs:
               FILES+=("$b")
             fi
           done
+          # Lo que GitHub va a alojar tiene que ser LO QUE DICE su manifest
+          # (tamaño y sha256): un archivo cambiado sin regenerar el manifest se
+          # publicaría, y las apps lo rechazan por sha y no avanzan nunca.
+          MALOS=0
+          for m in content-manifest.json content-manifest.*.json; do
+            jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null && continue
+            while IFS=$'\t' read -r file sha bytes; do
+              if [ ! -f "$file" ]; then
+                echo "::error::${m}: falta ${file}"; MALOS=$((MALOS + 1)); continue
+              fi
+              if [ "$(wc -c < "$file" | tr -d ' ')" != "$bytes" ] || [ "$(sha256sum "$file" | cut -d' ' -f1)" != "$sha" ]; then
+                echo "::error::${m}: ${file} no cuadra con el tamaño o el sha256 del manifest (volver a correr publish-content.mjs)"
+                MALOS=$((MALOS + 1))
+              fi
+            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m")
+          done
+          [ "$MALOS" -eq 0 ] || exit 1
+
+          # Antes de mover 'latest': cada archivo de cada manifest que va por
+          # R2 tiene que estar YA en R2 con su tamaño. Un push hecho antes de
+          # subir-contenido-r2.py (o tras una subida a medias) dejaría a los
+          # builds de tienda viendo una versión nueva cuyos archivos dan 404.
+          FALTAN=0
+          for m in content-manifest.json content-manifest.*.json; do
+            jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null || continue
+            base="$(jq -r .baseUrl "$m")"
+            while IFS=$'\t' read -r file bytes; do
+              got="$(curl -sI --retry 3 --max-time 60 -o /dev/null -w '%{http_code} %header{content-length}' "${base}${file}" || true)"
+              if [ "$got" != "200 ${bytes}" ]; then
+                echo "::error::${m}: ${base}${file} responde '${got}' (se esperaba '200 ${bytes}')"
+                FALTAN=$((FALTAN + 1))
+              fi
+            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.bytes | tostring)] | @tsv' "$m")
+          done
+          # Y el manifest que R2 sirve a los builds nuevos (lo leen PRIMERO de
+          # ahí) tiene que ser ya el de esta versión: si el subidor se cortó
+          # antes de escribirlo, los builds de tienda avanzarían y los nuevos no.
+          for m in content-manifest.json content-manifest.*.json; do
+            jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null || continue
+            want="$(jq -cS '{contentVersion, bundle, images: (.images // []), dataFiles: (.dataFiles // []), media: (.media // [])}' "$m")"
+            got="$(curl -sf --retry 3 --max-time 60 "${R2}${m}" | jq -cS '{contentVersion, bundle, images: (.images // []), dataFiles: (.dataFiles // []), media: (.media // [])}' || true)"
+            if [ "$want" != "$got" ]; then
+              echo "::error::${R2}${m} no es el de esta versión (falta terminar subir-contenido-r2.py, o caché de 5 min)"
+              FALTAN=$((FALTAN + 1))
+              continue
+            fi
+            curl -sf --retry 3 --max-time 60 "${R2}${m}" | jq -e --arg b "${R2}f/" '.addressing == "sha256" and .baseUrl == $b' >/dev/null \
+              || { echo "::error::${R2}${m} sin addressing sha256 o con otro baseUrl"; FALTAN=$((FALTAN + 1)); }
+            while IFS=$'\t' read -r file sha bytes; do
+              ext="${file##*.}"; ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
+              got="$(curl -sI --retry 3 --max-time 60 -o /dev/null -w '%{http_code} %header{content-length}' "${R2}f/${sha}.${ext}" || true)"
+              if [ "$got" != "200 ${bytes}" ]; then
+                echo "::error::${m}: ${R2}f/${sha}.${ext} (${file}) responde '${got}' (se esperaba '200 ${bytes}')"
+                FALTAN=$((FALTAN + 1))
+              fi
+            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, .sha256, (.bytes | tostring)] | @tsv' "$m")
+          done
+          [ "$FALTAN" -eq 0 ] || { echo "::error::$FALTAN archivo(s) no están en R2: correr subir-contenido-r2.py y relanzar este workflow"; exit 1; }
           echo "Publicando $TAG: ${FILES[*]}"
-          gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --latest \
+          # En borrador primero: `gh release create` crea el Release y DESPUÉS
+          # sube los archivos; si una subida falla, un Release público a medias
+          # ya sería 'latest' (manifest de un idioma sin su bundle = 404). Se
+          # publica y se marca 'latest' solo con todos los archivos arriba.
+          # Re-ejecutar el mismo run reutiliza el tag: se borra su borrador.
+          if [ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || true)" = "true" ]; then
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --draft \
             --title "Contenido v${VERSION} (build ${GITHUB_RUN_NUMBER})" \
             --notes "Manifests del contenido editorial; los archivos se sirven desde R2. 'latest' apunta aquí."
+          SUBIDOS="$(gh release view "$TAG" --json assets -q '[.assets[] | select(.state == "uploaded")] | length')"
+          if [ "$SUBIDOS" -ne "${#FILES[@]}" ]; then
+            echo "::error::el borrador $TAG tiene $SUBIDOS de ${#FILES[@]} archivos; no se publica (relanzar este workflow)"
+            exit 1
+          fi
+          # Solo la publicación MÁS RECIENTE puede quedar como 'latest': un
+          # «Re-run» de un run viejo (con su commit viejo) regresaría 'latest'
+          # a una versión anterior. Se compara contra la punta de main, pero
+          # solo los manifests y bundles: un push posterior que no los toca
+          # (README, un workflow) no debe tumbar esta publicación.
+          git fetch --quiet --depth=1 origin main
+          if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- 'content-manifest*.json' 'content_bundle*.json'; then
+            echo "::error::main ya tiene otros manifests que los de este run ($GITHUB_SHA): no se publica como latest (lanzar el workflow de nuevo sobre main)"
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false --latest
