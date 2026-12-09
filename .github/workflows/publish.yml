@@ -66,22 +66,73 @@ jobs:
         id: meta
         run: echo "version=$(jq -r .contentVersion content-manifest.json)" >> "$GITHUB_OUTPUT"
 
+      # Subida por tandas (2026-12-08). Antes era un solo `gh release create` con
+      # los ~265 archivos: el 8-dic la v32 chocó tres veces con el límite de
+      # GitHub («HTTP 403 secondary rate limit», ~80 creaciones por minuto) y
+      # cada reintento volvía a subir todo. Ahora:
+      #   1) el Release nace como BORRADOR (no es "latest": ningún teléfono lo ve);
+      #   2) los archivos suben en tandas chicas, con pausa entre tandas y
+      #      reintento con espera creciente; lo ya subido se salta, así que
+      #      «Re-run failed jobs» retoma donde se quedó (mismo run_number = mismo tag);
+      #   3) solo se publica cuando están TODOS.
+      # Diseño de fondo (sacar los archivos a R2): SWIFT/CONTENIDO_OTA_R2_DISENO.md
       - name: Crear Release con el bundle + imágenes + manifest
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          set -e
-          TAG="v${{ steps.meta.outputs.version }}-b${{ github.run_number }}"
+          set -euo pipefail
+          TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
           echo "Publicando $TAG"
           shopt -s nullglob
-          gh release create "$TAG" \
-            content-manifest*.json content_bundle*.json \
+          FILES=(content-manifest*.json content_bundle*.json \
             homilies.json santoral_sanctus.json liturgiaplus_biografias.json \
             santoral_rico.json \
             hours-patch.json readings-patch.json \
             readings-latam*.json \
             santoral.jso[n] \
             *.jpg *.jpeg *.png *.webp \
-            *.mp3 *.m4a *.wav *.aac *.mp4 *.mov *.m4v \
-            --title "Contenido v${{ steps.meta.outputs.version }} (build ${{ github.run_number }})" \
-            --notes "Publicado automáticamente al actualizar el contenido editorial. 'latest' apunta aquí."
+            *.mp3 *.m4a *.wav *.aac *.mp4 *.mov *.m4v)
+          # Los archivos fijos de la lista no pasan por el glob: que existan.
+          for f in "${FILES[@]}"; do
+            [ -f "$f" ] || { echo "::error::falta $f en el repo"; exit 1; }
+          done
+          echo "Archivos a subir: ${#FILES[@]}"
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+              --title "Contenido v${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+              --notes "Publicado automáticamente al actualizar el contenido editorial. 'latest' apunta aquí."
+          fi
+          RELEASE_ID="$(gh release view "$TAG" --json databaseId -q .databaseId)"
+          # Solo cuentan los que terminaron de subir (state=uploaded).
+          subidos() {
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
+              -q '.[] | select(.state == "uploaded") | .name'
+          }
+
+          TANDA=20
+          for ((i = 0; i < ${#FILES[@]}; i += TANDA)); do
+            YA="$(subidos)"
+            LOTE=()
+            for f in "${FILES[@]:i:TANDA}"; do
+              grep -qxF -- "$f" <<<"$YA" || LOTE+=("$f")
+            done
+            if [ ${#LOTE[@]} -eq 0 ]; then continue; fi
+            OK=0
+            for espera in 0 90 300 900 1800; do
+              sleep "$espera"
+              if gh release upload "$TAG" "${LOTE[@]}" --clobber; then OK=1; break; fi
+              echo "::warning::falló la tanda $((i / TANDA + 1)) (espera previa ${espera}s); se reintenta"
+            done
+            if [ "$OK" -ne 1 ]; then echo "::error::no se pudo subir la tanda $((i / TANDA + 1))"; exit 1; fi
+            echo "Tanda $((i / TANDA + 1)) arriba (${#LOTE[@]} archivos)"
+            sleep 25
+          done
+
+          FALTAN="$(comm -23 <(printf '%s\n' "${FILES[@]}" | sort) <(subidos | sort))"
+          if [ -n "$FALTAN" ]; then
+            echo "::error::faltan archivos en el Release:"; echo "$FALTAN"; exit 1
+          fi
+          gh release edit "$TAG" --draft=false --latest
+          echo "Publicado $TAG con ${#FILES[@]} archivos"
