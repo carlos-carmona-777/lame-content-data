@@ -80,6 +80,9 @@ jobs:
             jq -e '.baseUrl | startswith("https://media.lamisaexplicada.com/contenido/lme/v/")' "$m" >/dev/null && continue
             jq -e --arg g "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/" '.baseUrl == $g' "$m" >/dev/null \
               || { echo "::error::$m: baseUrl $(jq -r .baseUrl "$m") no es de este repo ni de su canal de R2"; exit 1; }
+            # A un archivo y no con <( ): si jq falla (manifest sin sha256, p. ej.)
+            # el paso se cae, en vez de recorrer una lista vacía y dar por bueno.
+            jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m" > "$RUNNER_TEMP/lista.tsv"
             while IFS=$'\t' read -r file sha bytes; do
               if [ ! -f "$file" ]; then
                 echo "::error::${m}: falta ${file}"; MALOS=$((MALOS + 1)); continue
@@ -88,7 +91,7 @@ jobs:
                 echo "::error::${m}: ${file} no cuadra con el tamaño o el sha256 del manifest (volver a correr publish-content.mjs)"
                 MALOS=$((MALOS + 1))
               fi
-            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m")
+            done < "$RUNNER_TEMP/lista.tsv"
           done
           [ "$MALOS" -eq 0 ] || exit 1
 

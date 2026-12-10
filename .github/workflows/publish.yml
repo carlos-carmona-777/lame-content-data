@@ -72,6 +72,9 @@ jobs:
           MALOS=0
           for m in content-manifest.json content-manifest.*.json; do
             jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null && continue
+            # A un archivo y no con <( ): si jq falla (manifest sin sha256, p. ej.)
+            # el paso se cae, en vez de recorrer una lista vacía y dar por bueno.
+            jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m" > "$RUNNER_TEMP/lista.tsv"
             while IFS=$'\t' read -r file sha bytes; do
               if [ ! -f "$file" ]; then
                 echo "::error::${m}: falta ${file}"; MALOS=$((MALOS + 1)); continue
@@ -80,7 +83,7 @@ jobs:
                 echo "::error::${m}: ${file} no cuadra con el tamaño o el sha256 del manifest (volver a correr publish-content.mjs)"
                 MALOS=$((MALOS + 1))
               fi
-            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.sha256 | ascii_downcase), (.bytes | tostring)] | @tsv' "$m")
+            done < "$RUNNER_TEMP/lista.tsv"
           done
           [ "$MALOS" -eq 0 ] || exit 1
 
@@ -92,13 +95,16 @@ jobs:
           for m in content-manifest.json content-manifest.*.json; do
             jq -e --arg r "$R2" '.baseUrl | startswith($r)' "$m" >/dev/null || continue
             base="$(jq -r .baseUrl "$m")"
+            # A un archivo y no con <( ): si jq falla (manifest sin sha256, p. ej.)
+            # el paso se cae, en vez de recorrer una lista vacía y dar por bueno.
+            jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.bytes | tostring)] | @tsv' "$m" > "$RUNNER_TEMP/lista.tsv"
             while IFS=$'\t' read -r file bytes; do
               got="$(curl -sI --retry 3 --max-time 60 -o /dev/null -w '%{http_code} %header{content-length}' "${base}${file}" || true)"
               if [ "$got" != "200 ${bytes}" ]; then
                 echo "::error::${m}: ${base}${file} responde '${got}' (se esperaba '200 ${bytes}')"
                 FALTAN=$((FALTAN + 1))
               fi
-            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, (.bytes | tostring)] | @tsv' "$m")
+            done < "$RUNNER_TEMP/lista.tsv"
           done
           # Y el manifest que R2 sirve a los builds nuevos (lo leen PRIMERO de
           # ahí) tiene que ser ya el de esta versión: si el subidor se cortó
@@ -114,6 +120,9 @@ jobs:
             fi
             curl -sf --retry 3 --max-time 60 "${R2}${m}" | jq -e --arg b "${R2}f/" '.addressing == "sha256" and .baseUrl == $b' >/dev/null \
               || { echo "::error::${R2}${m} sin addressing sha256 o con otro baseUrl"; FALTAN=$((FALTAN + 1)); }
+            # A un archivo y no con <( ): si jq falla (manifest sin sha256, p. ej.)
+            # el paso se cae, en vez de recorrer una lista vacía y dar por bueno.
+            jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, .sha256, (.bytes | tostring)] | @tsv' "$m" > "$RUNNER_TEMP/lista.tsv"
             while IFS=$'\t' read -r file sha bytes; do
               ext="${file##*.}"; ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
               got="$(curl -sI --retry 3 --max-time 60 -o /dev/null -w '%{http_code} %header{content-length}' "${R2}f/${sha}.${ext}" || true)"
@@ -121,7 +130,7 @@ jobs:
                 echo "::error::${m}: ${R2}f/${sha}.${ext} (${file}) responde '${got}' (se esperaba '200 ${bytes}')"
                 FALTAN=$((FALTAN + 1))
               fi
-            done < <(jq -r '[.bundle] + (.dataFiles // []) + (.images // []) + (.media // []) | .[] | [.file, .sha256, (.bytes | tostring)] | @tsv' "$m")
+            done < "$RUNNER_TEMP/lista.tsv"
           done
           [ "$FALTAN" -eq 0 ] || { echo "::error::$FALTAN archivo(s) no están en R2: correr subir-contenido-r2.py y relanzar este workflow"; exit 1; }
           echo "Publicando $TAG: ${FILES[*]}"
