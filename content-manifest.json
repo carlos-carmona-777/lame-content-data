@@ -1,12 +1,12 @@
 {
-  "contentVersion": 33,
+  "contentVersion": 34,
   "minSchema": 1,
-  "generatedAt": "2026-12-09",
-  "baseUrl": "https://media.lamisaexplicada.com/contenido/lme/v/33/",
+  "generatedAt": "2026-12-15",
+  "baseUrl": "https://media.lamisaexplicada.com/contenido/lme/v/34/",
   "bundle": {
     "file": "content_bundle.json",
-    "bytes": 549192,
-    "sha256": "9f98eaaaae56c584895537e909620ebcb8a33897c13d7549cffdfbaaa2e16cab"
+    "bytes": 549297,
+    "sha256": "5b6da5f3b1a7bcc8f63fe7c6341b0ddc3105d60b865991d7d1e47f9dab06f9b2"
   },
   "images": [
     {

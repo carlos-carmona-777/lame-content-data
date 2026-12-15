@@ -4063,7 +4063,8 @@
           "color": "#2B2418",
           "button": {
             "label": "Descargar",
-            "ios": "https://apps.apple.com/mx/app/santocast/id6840424066"
+            "ios": "https://apps.apple.com/mx/app/santocast/id6840424066",
+            "android": "https://play.google.com/store/apps/details?id=com.carloscarmona.loshijosdedios"
           }
         }
       ]
